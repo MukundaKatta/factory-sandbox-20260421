@@ -1,0 +1,284 @@
+name: dark-factory-fix-github-issue
+description: |
+  Use when: Dark Factory orchestrator wants to implement an accepted issue.
+  Triggers: Orchestrator dispatch when an issue is labeled `factory:accepted`.
+  Does: Classifies the issue, researches context, investigates (bugs) or plans (features),
+        implements the fix, runs the Dark Factory validator, creates a draft PR, runs smart
+        review, self-fixes findings, simplifies, and reports back to the issue.
+  NOT for: Triage (use dark-factory-triage), PR validation (use dark-factory-validate-pr),
+           PR fix-up from failed validation (use dark-factory-fix-pr).
+
+  All AI nodes use provider: factory with named role identifiers.
+  The dispatcher resolves role -> CLI + model from ~/.dark-factory/registry.yaml.
+  Non-governance roles invoke OMC primitives via dispatcher/omc-shell.ts.
+
+# Workflow-level default: factory provider. Individual nodes override model: <role>.
+provider: factory
+model: implementer
+
+nodes:
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 1: FETCH & CLASSIFY
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: extract-issue-number
+    command: dark-factory-extract-issue-number
+    model: triage
+
+  - id: fetch-issue
+    bash: |
+      set -euo pipefail
+      ISSUE_NUM=$(echo "$extract-issue-number.output" | tr -d "'\"\`\n " | grep -oE '[0-9]+' | head -1)
+      if [ -z "$ISSUE_NUM" ]; then
+        echo "Failed to extract issue number from: $extract-issue-number.output" >&2
+        exit 1
+      fi
+      gh issue view "$ISSUE_NUM" --json title,body,labels,comments,state,url,author
+    depends_on: [extract-issue-number]
+    timeout: 20000
+
+  - id: classify-issue
+    command: dark-factory-classify-issue
+    depends_on: [fetch-issue]
+    model: triage
+    allowed_tools: []
+    output_format:
+      type: object
+      properties:
+        issue_type:
+          type: string
+          enum: ["bug", "feature", "enhancement", "refactor", "chore", "documentation"]
+        title:
+          type: string
+        reasoning:
+          type: string
+      required: [issue_type, title, reasoning]
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 2: RESEARCH
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: web-research
+    command: archon-web-research
+    depends_on: [classify-issue]
+    model: researcher
+    context: fresh
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 3: INVESTIGATE (bugs) / PLAN (features)
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: investigate
+    command: archon-investigate-issue
+    depends_on: [classify-issue, web-research]
+    when: "$classify-issue.output.issue_type == 'bug'"
+    model: researcher
+    context: fresh
+
+  - id: plan
+    command: archon-create-plan
+    depends_on: [classify-issue, web-research]
+    when: "$classify-issue.output.issue_type != 'bug'"
+    model: planner
+    context: fresh
+
+  # Bridge: ensure investigation.md exists for the implement step.
+  - id: bridge-artifacts
+    bash: |
+      set -euo pipefail
+      if [ -f "$ARTIFACTS_DIR/plan.md" ] && [ ! -f "$ARTIFACTS_DIR/investigation.md" ]; then
+        cp "$ARTIFACTS_DIR/plan.md" "$ARTIFACTS_DIR/investigation.md"
+        echo "Bridged plan.md to investigation.md for implement step"
+      elif [ -f "$ARTIFACTS_DIR/investigation.md" ]; then
+        echo "investigation.md exists from investigate step"
+      else
+        echo "WARNING: No investigation.md or plan.md found — implement may fail" >&2
+      fi
+    depends_on: [investigate, plan]
+    trigger_rule: one_success
+    timeout: 10000
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 4: IMPLEMENT
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: implement
+    command: dark-factory-fix-issue
+    depends_on: [bridge-artifacts]
+    model: implementer
+    context: fresh
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 5: VALIDATE
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: validate
+    command: dark-factory-validate
+    depends_on: [implement]
+    model: reviewer
+    context: fresh
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 6: CREATE DRAFT PR
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: create-pr
+    command: dark-factory-create-pr
+    depends_on: [validate]
+    model: implementer
+    context: fresh
+
+  - id: capture-pr-number
+    bash: |
+      set -euo pipefail
+      if [ -f "$ARTIFACTS_DIR/.pr-number" ]; then
+        PR=$(cat "$ARTIFACTS_DIR/.pr-number" | tr -d ' \n\r')
+        if echo "$PR" | grep -qE '^[0-9]+$'; then
+          echo "$PR"
+          exit 0
+        fi
+      fi
+      PR=$(gh pr view --json number -q '.number' 2>/dev/null || true)
+      if [ -n "$PR" ]; then
+        echo "$PR" > "$ARTIFACTS_DIR/.pr-number"
+        echo "$PR"
+      else
+        echo "WARNING: could not determine PR number" >&2
+        echo "0"
+      fi
+    depends_on: [create-pr]
+    timeout: 15000
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 7: REVIEW
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: review-scope
+    command: dark-factory-pr-review-scope
+    depends_on: [capture-pr-number]
+    model: reviewer
+    context: fresh
+
+  - id: review-classify
+    command: dark-factory-review-classify
+    depends_on: [review-scope]
+    model: triage
+    allowed_tools: []
+    context: fresh
+    output_format:
+      type: object
+      properties:
+        run_code_review:
+          type: string
+          enum: ["true", "false"]
+        run_error_handling:
+          type: string
+          enum: ["true", "false"]
+        run_test_coverage:
+          type: string
+          enum: ["true", "false"]
+        run_comment_quality:
+          type: string
+          enum: ["true", "false"]
+        run_docs_impact:
+          type: string
+          enum: ["true", "false"]
+        reasoning:
+          type: string
+      required:
+        - run_code_review
+        - run_error_handling
+        - run_test_coverage
+        - run_comment_quality
+        - run_docs_impact
+        - reasoning
+
+  # Code review always runs — mandatory
+  - id: code-review
+    command: archon-code-review-agent
+    depends_on: [review-classify]
+    model: reviewer
+    context: fresh
+
+  - id: error-handling
+    command: archon-error-handling-agent
+    depends_on: [review-classify]
+    when: "$review-classify.output.run_error_handling == 'true'"
+    model: reviewer
+    context: fresh
+
+  - id: test-coverage
+    command: archon-test-coverage-agent
+    depends_on: [review-classify]
+    when: "$review-classify.output.run_test_coverage == 'true'"
+    model: reviewer
+    context: fresh
+
+  - id: comment-quality
+    command: archon-comment-quality-agent
+    depends_on: [review-classify]
+    when: "$review-classify.output.run_comment_quality == 'true'"
+    model: reviewer
+    context: fresh
+
+  - id: docs-impact
+    command: archon-docs-impact-agent
+    depends_on: [review-classify]
+    when: "$review-classify.output.run_docs_impact == 'true'"
+    model: reviewer
+    context: fresh
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 8: SYNTHESIZE + SELF-FIX
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: synthesize
+    command: archon-synthesize-review
+    depends_on: [code-review, error-handling, test-coverage, comment-quality, docs-impact]
+    trigger_rule: one_success
+    model: reviewer
+    context: fresh
+
+  - id: self-fix
+    command: archon-self-fix-all
+    depends_on: [synthesize]
+    model: fixer
+    context: fresh
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 9: SIMPLIFY
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: simplify
+    command: archon-simplify-changes
+    depends_on: [self-fix]
+    model: simplifier
+    context: fresh
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 10: REPORT
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: report
+    command: archon-issue-completion-report
+    depends_on: [simplify]
+    model: triage
+    context: fresh
+
+  # ═══════════════════════════════════════════════════════════════
+  # PHASE 11: CLEANUP ISSUE LABEL
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: cleanup-issue-label
+    bash: |
+      set -euo pipefail
+      ISSUE_NUM=$(echo "$extract-issue-number.output" | tr -d "'\"\`\n " | grep -oE '[0-9]+' | head -1)
+      if [ -z "$ISSUE_NUM" ]; then
+        echo "No issue number parsed — nothing to clean up"
+        exit 0
+      fi
+      gh issue edit "$ISSUE_NUM" --remove-label "factory:in-progress" 2>&1 || true
+      echo "Cleared factory:in-progress from issue #$ISSUE_NUM"
+    depends_on: [report]
+    trigger_rule: all_done
+    timeout: 15000

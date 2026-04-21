@@ -1,0 +1,319 @@
+# registry.schema.yaml — zod-ish schema for ~/.dark-factory/registry.yaml
+#
+# registry.yaml maps workflow roles to CLI binaries, model identifiers,
+# and per-invocation budget caps. The dispatcher validates against this
+# schema at startup and before every invocation.
+#
+# Run `bun run dispatcher validate-registry` to validate manually.
+#
+# ─── Role routing notes ────────────────────────────────────────────────────
+#
+# Non-governance roles (triage, researcher, planner, implementer, reviewer,
+# fixer, simplifier) route through OMC primitives via dispatcher/omc-shell.ts.
+# Default CLI for these is "pi" (Gemini-backed, cost-effective).
+#
+# Governance-critical roles (holdout-validator, security-checker) BYPASS OMC.
+# They invoke their CLI directly with factory-owned prompts from
+# templates/.archon/commands/. Default CLI is "claude" (highest fidelity for
+# security-sensitive decisions). This is P6 of the design.
+#
+# implementer and simplifier default to "codex" (OpenAI Codex, strong at
+# code generation and refactoring).
+#
+# Any role can be overridden per-repo in fleet.yaml under registry_overrides.
+
+type: object
+required: [version, clis, roles]
+additionalProperties: false
+
+properties:
+
+  version:
+    type: string
+    description: Schema version. Current supported value is "1".
+    enum: ["1"]
+
+  clis:
+    type: object
+    description: |
+      Registry of installed AI CLIs. Keys are CLI identifiers used in role
+      routing. Adding a new CLI here is the only change needed to make it
+      available to all roles — no workflow YAML edits required.
+    additionalProperties: false
+    properties:
+
+      claude:
+        type: object
+        required: [binary, fresh_session_flag]
+        additionalProperties: false
+        properties:
+          binary:
+            type: string
+            description: Path or name of the CLI binary.
+            default: "claude"
+          fresh_session_flag:
+            type: string
+            description: |
+              Flag to pass to start a fresh session with no conversation memory.
+              For claude: "--no-resume"
+            default: "--no-resume"
+          api_key_env:
+            type: string
+            description: Name of the env var holding the API key for this CLI.
+            default: "ANTHROPIC_API_KEY"
+          headless_flag:
+            type: string
+            description: Flag for headless/non-interactive invocation.
+            default: "-p"
+
+      codex:
+        type: object
+        required: [binary, fresh_session_flag]
+        additionalProperties: false
+        properties:
+          binary:
+            type: string
+            default: "codex"
+          fresh_session_flag:
+            type: string
+            description: "For codex: 'exec --new-session'"
+            default: "--new-session"
+          api_key_env:
+            type: string
+            default: "OPENAI_API_KEY"
+          headless_flag:
+            type: string
+            default: "exec"
+
+      pi:
+        type: object
+        required: [binary, fresh_session_flag]
+        additionalProperties: false
+        properties:
+          binary:
+            type: string
+            default: "pi"
+          fresh_session_flag:
+            type: string
+            description: "For pi: '--no-history' (pending OQ2 confirmation)"
+            default: "--no-history"
+          api_key_env:
+            type: string
+            default: "PI_API_KEY"
+          headless_flag:
+            type: string
+            default: "-p"
+
+  roles:
+    type: object
+    description: |
+      Role → CLI + model + budget mapping. Every role referenced in a workflow
+      YAML must have an entry here. The dispatcher resolves provider: factory /
+      model: <role> by looking up the role here.
+    additionalProperties: false
+    properties:
+
+      triage:
+        type: object
+        required: [cli, model, maxInputTokens]
+        additionalProperties: false
+        properties:
+          cli:
+            type: string
+            description: CLI to use for this role.
+            default: "pi"
+          model:
+            type: string
+            description: Model identifier passed to the CLI.
+            default: "gemini-flash"
+          maxInputTokens:
+            type: integer
+            description: |
+              Hard pre-invocation input budget (tokens). The dispatcher counts
+              prompt + input file sizes before spawning the CLI. Invocations
+              exceeding this limit are rejected without calling the CLI.
+              This is the PRIMARY budget primitive — CLI-agnostic and enforced
+              deterministically. Lower for fast/cheap roles like triage.
+            default: 32000
+          maxBudgetUsd:
+            type: number
+            description: |
+              Soft USD budget — observability only. Not enforced pre-invocation.
+              Logged alongside the invocation for cost tracking. Converted from
+              tokens via adapter rate table.
+            default: 0.05
+          omc_primitive:
+            type: string
+            description: OMC primitive invoked via omc-shell.ts (non-governance roles only).
+            default: "ask"
+          bypasses_omc:
+            type: boolean
+            description: If true, CLI is invoked directly with factory-owned prompt (P6).
+            default: false
+
+      researcher:
+        type: object
+        required: [cli, model, maxInputTokens]
+        additionalProperties: false
+        properties:
+          cli: { type: string, default: "pi" }
+          model: { type: string, default: "gemini-flash" }
+          maxInputTokens: { type: integer, default: 64000 }
+          maxBudgetUsd: { type: number, default: 0.10 }
+          omc_primitive: { type: string, default: "ask" }
+          bypasses_omc: { type: boolean, default: false }
+
+      planner:
+        type: object
+        required: [cli, model, maxInputTokens]
+        additionalProperties: false
+        properties:
+          cli: { type: string, default: "claude" }
+          model: { type: string, default: "sonnet" }
+          maxInputTokens: { type: integer, default: 64000 }
+          maxBudgetUsd: { type: number, default: 0.25 }
+          omc_primitive: { type: string, default: "ask" }
+          bypasses_omc: { type: boolean, default: false }
+
+      implementer:
+        type: object
+        required: [cli, model, maxInputTokens]
+        additionalProperties: false
+        properties:
+          cli: { type: string, default: "codex" }
+          model: { type: string, default: "o4-mini" }
+          maxInputTokens: { type: integer, default: 128000 }
+          maxBudgetUsd: { type: number, default: 1.00 }
+          omc_primitive: { type: string, default: "executor" }
+          bypasses_omc: { type: boolean, default: false }
+
+      reviewer:
+        type: object
+        required: [cli, model, maxInputTokens]
+        additionalProperties: false
+        properties:
+          cli: { type: string, default: "pi" }
+          model: { type: string, default: "gemini-pro" }
+          maxInputTokens: { type: integer, default: 64000 }
+          maxBudgetUsd: { type: number, default: 0.20 }
+          omc_primitive: { type: string, default: "code-reviewer" }
+          bypasses_omc: { type: boolean, default: false }
+
+      fixer:
+        type: object
+        required: [cli, model, maxInputTokens]
+        additionalProperties: false
+        properties:
+          cli: { type: string, default: "codex" }
+          model: { type: string, default: "o4-mini" }
+          maxInputTokens: { type: integer, default: 128000 }
+          maxBudgetUsd: { type: number, default: 0.75 }
+          omc_primitive: { type: string, default: "executor" }
+          bypasses_omc: { type: boolean, default: false }
+
+      simplifier:
+        type: object
+        required: [cli, model, maxInputTokens]
+        additionalProperties: false
+        properties:
+          cli: { type: string, default: "codex" }
+          model: { type: string, default: "o4-mini" }
+          maxInputTokens: { type: integer, default: 64000 }
+          maxBudgetUsd: { type: number, default: 0.25 }
+          omc_primitive: { type: string, default: "executor" }
+          bypasses_omc: { type: boolean, default: false }
+
+      holdout-validator:
+        type: object
+        required: [cli, model, maxInputTokens, bypasses_omc]
+        additionalProperties: false
+        properties:
+          cli:
+            type: string
+            description: |
+              GOVERNANCE ROLE — bypasses OMC per P6. Invoked directly with
+              factory-owned prompt at templates/.archon/commands/holdout-validator.md.
+              Default: "claude" (highest fidelity for holdout decisions).
+            default: "claude"
+          model: { type: string, default: "sonnet" }
+          maxInputTokens:
+            type: integer
+            description: |
+              Input is: diff.patch + issue.md only (scratch-cwd holdout).
+              Should be sufficient for any reasonable PR diff + issue body.
+            default: 32000
+          maxBudgetUsd: { type: number, default: 0.30 }
+          bypasses_omc:
+            type: boolean
+            description: MUST be true. This role never calls OMC primitives.
+            const: true
+          omc_primitive:
+            type: "null"
+            description: Not applicable — this role bypasses OMC.
+
+      security-checker:
+        type: object
+        required: [cli, model, maxInputTokens, bypasses_omc]
+        additionalProperties: false
+        properties:
+          cli:
+            type: string
+            description: |
+              GOVERNANCE ROLE — bypasses OMC per P6. Invoked directly with
+              factory-owned prompt at templates/.archon/commands/security-checker.md.
+              Default: "claude" (authoritative for security decisions).
+            default: "claude"
+          model: { type: string, default: "sonnet" }
+          maxInputTokens:
+            type: integer
+            description: |
+              Input is: diff only (no issue body needed for security scanning).
+              Large enough for the 500-line PR cap with surrounding context.
+            default: 16000
+          maxBudgetUsd: { type: number, default: 0.20 }
+          bypasses_omc:
+            type: boolean
+            description: MUST be true. This role never calls OMC primitives.
+            const: true
+          omc_primitive:
+            type: "null"
+            description: Not applicable — this role bypasses OMC.
+
+# ─── Example registry.yaml ──────────────────────────────────────────────────
+#
+# version: "1"
+# clis:
+#   claude:
+#     binary: claude
+#     fresh_session_flag: "--no-resume"
+#     api_key_env: ANTHROPIC_API_KEY
+#     headless_flag: "-p"
+#   codex:
+#     binary: codex
+#     fresh_session_flag: "--new-session"
+#     api_key_env: OPENAI_API_KEY
+#     headless_flag: "exec"
+#   pi:
+#     binary: pi
+#     fresh_session_flag: "--no-history"
+#     api_key_env: PI_API_KEY
+#     headless_flag: "-p"
+# roles:
+#   triage:
+#     cli: pi
+#     model: gemini-flash
+#     maxInputTokens: 32000
+#   implementer:
+#     cli: codex
+#     model: o4-mini
+#     maxInputTokens: 128000
+#   holdout-validator:
+#     cli: claude
+#     model: sonnet
+#     maxInputTokens: 32000
+#     bypasses_omc: true
+#   security-checker:
+#     cli: claude
+#     model: sonnet
+#     maxInputTokens: 16000
+#     bypasses_omc: true

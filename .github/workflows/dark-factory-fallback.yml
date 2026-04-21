@@ -1,0 +1,198 @@
+# dark-factory-fallback.yml
+#
+# GitHub Actions fallback for the Dark Factory dispatcher.
+# This workflow runs when the local daemon is not running (laptop off, etc.).
+# It enforces the same fleet-wide single-workflow-at-a-time cap as the daemon
+# via a fleet-wide label pre-check (S12b) before dispatching.
+#
+# REQUIRED SECRETS (configure in the target repo's Settings → Secrets → Actions):
+#   ANTHROPIC_API_KEY  — required for claude adapter
+#   OPENAI_API_KEY     — required for codex adapter
+#   PI_API_KEY         — required for pi adapter (only passed if set)
+#
+# NOTE (reproducibility tradeoff, iter-2 ADR):
+#   The dispatcher is cloned from the `main` branch of the dark-factory-template
+#   repo rather than a pinned SHA. This means the fallback Action always runs the
+#   latest dispatcher code, trading per-target-repo reproducibility for
+#   update-sync simplicity. Accepted for v1 per Architect §4.3 option c.
+#   v1.1 should pin to a release tag or SHA for full reproducibility.
+#
+# NOTE (v1.1 deferred — rate-limit mitigation):
+#   If /search/issues returns 403 (rate limit), a future v1.1 should fall back
+#   to a per-repo loop: `gh api /repos/<owner>/<repo>/issues?labels=factory:in-progress`
+#   across each fleet entry in fleet.yaml, counting matches manually.
+#   This deferred mitigation is NOT implemented here; a 403 will cause the
+#   fleet-scan step to emit a non-zero exit and the job will fail visibly.
+
+name: Dark Factory Fallback Dispatcher
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  issues:
+    types: [opened, labeled, reopened]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+# Never cancel a running fallback dispatch — completing an in-flight workflow
+# dispatch is always safer than abandoning it mid-run.
+concurrency:
+  group: dark-factory-fallback
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  fallback-dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      # Step 1: Checkout the calling repo (needed for fleet.yaml / context)
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Step 2 (S12b — MANDATORY fleet-wide pre-check, P4):
+      # Query GitHub search API for any open issues with label factory:in-progress
+      # owned by this account. If any exist, the daemon (or a prior fallback run)
+      # is already handling a workflow — early-exit to enforce the fleet-wide cap.
+      #
+      # Search query: label:factory:in-progress user:<owner>
+      # This is fleet-wide (all repos under the owner), matching the daemon's
+      # flock(2) scope which also serializes across the whole fleet.
+      #
+      # AC7 evidence: log line format is [fleet-scan] in_progress_count=<N>
+      - name: Fleet-wide pre-check (S12b)
+        id: fleet-scan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+
+          QUERY="label:factory:in-progress+user:${REPO_OWNER}"
+          RESPONSE=$(gh api "/search/issues?q=${QUERY}" --jq '.total_count' 2>&1) || {
+            echo "[fleet-scan] ERROR: gh api /search/issues returned non-zero exit — possible rate limit (403) or auth issue."
+            echo "[fleet-scan] response=${RESPONSE}"
+            echo "[fleet-scan] Failing the job to avoid silent skip. See v1.1 deferred mitigation in file header."
+            exit 1
+          }
+
+          IN_PROGRESS_COUNT="${RESPONSE}"
+          echo "[fleet-scan] in_progress_count=${IN_PROGRESS_COUNT}"
+
+          if [ "${IN_PROGRESS_COUNT}" -gt 0 ]; then
+            echo "[fleet-scan] early-exit: fleet already has ${IN_PROGRESS_COUNT} in-progress workflow(s). Daemon is likely running or another fallback is active. Skipping dispatch."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "[fleet-scan] fleet clear — proceeding with dispatch."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Step 3: Install Bun runtime
+      - name: Set up Bun
+        if: steps.fleet-scan.outputs.skip == 'false'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # Step 4: Clone dark-factory-template at main branch
+      # (See reproducibility tradeoff note in file header — main branch, not pinned SHA)
+      - name: Clone dark-factory-template (dispatcher source)
+        if: steps.fleet-scan.outputs.skip == 'false'
+        run: |
+          git clone --depth=1 --branch=main \
+            https://github.com/dark-factory-org/dark-factory-template.git \
+            /tmp/dark-factory-template
+
+      # Step 5: Install dispatcher dependencies
+      - name: Install dispatcher dependencies
+        if: steps.fleet-scan.outputs.skip == 'false'
+        working-directory: /tmp/dark-factory-template/dispatcher
+        run: bun install --frozen-lockfile
+
+      # Step 6: Determine role and dispatch
+      # Event-to-role mapping:
+      #   issue labeled 'factory:triaging'    → triage workflow
+      #   PR labeled 'factory:needs-review'   → validate workflow
+      #   issue labeled 'factory:implementing'→ fix-github-issue workflow
+      #   schedule (no event label context)   → daemon-style tick (triage pending issues)
+      # The dispatcher itself handles further routing based on issue/PR state.
+      - name: Dispatch workflow via dispatcher
+        if: steps.fleet-scan.outputs.skip == 'false'
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          # PI_API_KEY only forwarded if configured in the repo's secrets
+          PI_API_KEY: ${{ secrets.PI_API_KEY }}
+          DARK_FACTORY_REPO: ${{ github.repository }}
+          DARK_FACTORY_EVENT: ${{ github.event_name }}
+          DARK_FACTORY_ISSUE_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number || '' }}
+          DARK_FACTORY_ISSUE_LABELS: ${{ toJSON(github.event.issue.labels || github.event.pull_request.labels || '[]') }}
+        run: |
+          set -euo pipefail
+
+          # Determine the workflow role from the triggering event + labels
+          ROLE="tick"
+          if [ "${DARK_FACTORY_EVENT}" = "issues" ]; then
+            # Check if the issue carries factory:triaging or factory:implementing
+            if echo "${DARK_FACTORY_ISSUE_LABELS}" | grep -q '"factory:triaging"'; then
+              ROLE="triage"
+            elif echo "${DARK_FACTORY_ISSUE_LABELS}" | grep -q '"factory:implementing"'; then
+              ROLE="implementer"
+            else
+              ROLE="triage"
+            fi
+          elif [ "${DARK_FACTORY_EVENT}" = "pull_request" ]; then
+            if echo "${DARK_FACTORY_ISSUE_LABELS}" | grep -q '"factory:needs-review"'; then
+              ROLE="reviewer"
+            else
+              ROLE="reviewer"
+            fi
+          fi
+          # schedule events use role=tick (dispatcher handles round-robin of pending issues)
+
+          echo "[dispatch] event=${DARK_FACTORY_EVENT} role=${ROLE} issue=${DARK_FACTORY_ISSUE_NUMBER}"
+
+          # Build input JSON for the dispatcher
+          INPUT_FILE=$(mktemp /tmp/dispatch-input-XXXXXX.json)
+          cat > "${INPUT_FILE}" <<EOF
+          {
+            "repo": "${DARK_FACTORY_REPO}",
+            "event": "${DARK_FACTORY_EVENT}",
+            "role": "${ROLE}",
+            "issueNumber": "${DARK_FACTORY_ISSUE_NUMBER}"
+          }
+          EOF
+
+          # Invoke dispatcher; capture exit code without set -e killing us
+          DISPATCHER_EXIT=0
+          bun /tmp/dark-factory-template/dispatcher/dispatcher.ts run \
+            --role "${ROLE}" \
+            --input "${INPUT_FILE}" \
+            --repo "${DARK_FACTORY_REPO}" \
+            || DISPATCHER_EXIT=$?
+
+          echo "[dispatch] dispatcher exit_code=${DISPATCHER_EXIT}"
+          echo "dispatcher_exit=${DISPATCHER_EXIT}" >> "$GITHUB_OUTPUT"
+
+          rm -f "${INPUT_FILE}"
+          exit "${DISPATCHER_EXIT}"
+
+      # Step 7: Artifact summary
+      - name: Dispatch summary
+        if: always() && steps.fleet-scan.outputs.skip == 'false'
+        run: |
+          DISPATCHER_EXIT="${{ steps.dispatch.outputs.dispatcher_exit || 'N/A' }}"
+          echo "=== Dark Factory Fallback Dispatch Summary ==="
+          echo "Event:           ${{ github.event_name }}"
+          echo "Repository:      ${{ github.repository }}"
+          echo "Dispatcher exit: ${DISPATCHER_EXIT}"
+          if [ "${DISPATCHER_EXIT}" = "0" ]; then
+            echo "Status: SUCCESS"
+          else
+            echo "Status: FAILED (exit=${DISPATCHER_EXIT})"
+          fi

@@ -1,0 +1,172 @@
+name: dark-factory-triage
+description: |
+  Use when: Orchestrator needs to batch-classify untriaged GitHub issues for the Dark Factory.
+  Triggers: Orchestrator invokes when open issues exist without any factory:* label.
+  Does: Reads MISSION.md + FACTORY_RULES.md, classifies up to 10 issues against the rules,
+        and either accepts them into the factory queue or rejects+closes them with a reason.
+  NOT for: Implementing issues, reviewing PRs, or human-in-the-loop triage. Triage has two
+           verdicts only -- accept or reject. Ambiguous issues are rejected with an
+           explanation; the human can reopen with more context if they disagree.
+
+# All AI nodes use script: dispatcher/archon-bridge.ts (native Archon node type).
+# archon-bridge.ts reads ARCHON_ROLE to resolve CLI + model from registry.yaml.
+# To change the model for triage: edit registry.yaml (no workflow edit needed).
+
+nodes:
+  # --- Layer 0: flood-cap pre-check (script node, no AI) ---
+  # Enforces FACTORY_RULES.md §8 flood protection before any AI work.
+  # Runs dispatcher/flood-cap-check.ts as a bun script node.
+  # Queries gh api for today's issues per non-owner author; labels excess
+  # issues factory:rate-limited and exits with a summary count.
+  # The triage classifier never sees rate-limited issues.
+
+  - id: flood-cap-check
+    script: dispatcher/flood-cap-check
+    runtime: bun
+    timeout: 60000
+
+  # --- Layer 0: parallel context gathering (no AI) ---
+
+  - id: fetch-issues
+    bash: |
+      set -euo pipefail
+
+      # ════════════════════════════════════════════════════════════
+      # Flood protection (FACTORY_RULES.md §8)
+      # ════════════════════════════════════════════════════════════
+      # Non-owner GitHub accounts are capped at 3 issues per UTC
+      # calendar day. Excess issues are labeled `factory:rate-limited`
+      # and skipped until the next UTC day, when stale labels are
+      # removed and the excess is re-evaluated. The repository owner
+      # is exempt.
+      #
+      # Primary enforcement is in flood-cap-check (script node above).
+      # This step unsticks yesterday's rate-limited issues so they
+      # re-enter the triage queue after UTC midnight.
+
+      OWNER="${FACTORY_OWNER:-$(gh repo view --json owner -q '.owner.login')}"
+      DAILY_CAP=3
+      TODAY_UTC=$(date -u '+%Y-%m-%d')
+
+      # ── Unstick yesterday's rate-limited issues ─────────────────
+      gh issue list --state open --label "factory:rate-limited" --limit 100 \
+        --json number,createdAt \
+        | jq -r --arg today "$TODAY_UTC" '.[] | select((.createdAt | split("T")[0]) < $today) | .number' \
+        | while read -r num; do
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --remove-label "factory:rate-limited" 2>/dev/null || true
+            echo "Unstuck rate-limited issue #$num (created before $TODAY_UTC)" >&2
+          fi
+        done
+
+      # ════════════════════════════════════════════════════════════
+      # Fetch the actual triage batch
+      # ════════════════════════════════════════════════════════════
+      # Open issues with NO factory:* label (which excludes anything
+      # already rate-limited). Cap at 10, truncate bodies to ~2KB.
+      gh issue list \
+        --state open \
+        --limit 30 \
+        --json number,title,body,author,createdAt,labels \
+        --search "-label:factory:triaging -label:factory:accepted -label:factory:rejected -label:factory:needs-human -label:factory:in-progress -label:factory:rate-limited" \
+        | jq '[.[] | select(([.labels[].name] | any(startswith("factory:"))) | not)] | .[0:10] | map(.body = (.body // "" | .[0:2000]))'
+    depends_on: [flood-cap-check]
+    timeout: 60000
+
+  - id: fetch-rules
+    bash: |
+      set -euo pipefail
+      echo "=== MISSION.md ==="
+      cat MISSION.md
+      echo ""
+      echo "=== FACTORY_RULES.md ==="
+      cat FACTORY_RULES.md
+    timeout: 10000
+
+  - id: fetch-open-prs
+    bash: |
+      set -euo pipefail
+      # Used by the classifier to detect issues already addressed by in-flight PRs.
+      gh pr list --state open --limit 20 --json number,title,body,headRefName \
+        | jq 'map(.body = (.body // "" | .[0:800]))'
+    timeout: 15000
+
+  # --- Layer 1: single AI classification call ---
+
+  - id: classify
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: triage
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-triage-classify.md
+    depends_on: [fetch-issues, fetch-rules, fetch-open-prs]
+    allowed_tools: [Write]
+
+  # --- Layer 2: apply decisions deterministically ---
+
+  - id: apply-decisions
+    depends_on: [classify]
+    bash: |
+      set -euo pipefail
+
+      DECISIONS_FILE="$ARTIFACTS_DIR/decisions.json"
+
+      if [ ! -f "$DECISIONS_FILE" ]; then
+        echo "ERROR: decisions.json not found at $DECISIONS_FILE" >&2
+        exit 1
+      fi
+
+      # Validate JSON structure before touching GitHub.
+      if ! jq -e '.decisions | type == "array"' "$DECISIONS_FILE" > /dev/null; then
+        echo "ERROR: decisions.json does not contain a 'decisions' array" >&2
+        cat "$DECISIONS_FILE" >&2
+        exit 1
+      fi
+
+      COUNT=$(jq '.decisions | length' "$DECISIONS_FILE")
+      echo "Applying $COUNT triage decisions..."
+
+      i=0
+      while [ "$i" -lt "$COUNT" ]; do
+        num=$(jq -r ".decisions[$i].issue_number" "$DECISIONS_FILE")
+        verdict=$(jq -r ".decisions[$i].verdict" "$DECISIONS_FILE")
+        priority=$(jq -r ".decisions[$i].priority // \"medium\"" "$DECISIONS_FILE")
+        classification=$(jq -r ".decisions[$i].classification // \"enhancement\"" "$DECISIONS_FILE")
+        reason=$(jq -r ".decisions[$i].reason" "$DECISIONS_FILE")
+        dup_of=$(jq -r ".decisions[$i].duplicate_of // empty" "$DECISIONS_FILE")
+
+        echo ""
+        echo "--- Issue #$num: $verdict ($priority, $classification) ---"
+
+        case "$verdict" in
+          accept)
+            body="**Dark Factory triage:** accepted"$'\n\n'"${reason}"$'\n\n'"_Priority: ${priority} | Type: ${classification}_"
+            gh issue edit "$num" \
+              --add-label "factory:accepted" \
+              --add-label "priority:$priority" \
+              --add-label "type:$classification"
+            gh issue comment "$num" --body "$body"
+            ;;
+
+          reject)
+            if [ -n "$dup_of" ]; then
+              body="**Dark Factory triage:** rejected as duplicate of #$dup_of"$'\n\n'"$reason"
+            else
+              body="**Dark Factory triage:** rejected"$'\n\n'"$reason"$'\n\n'"_If you disagree, please reopen this issue with additional context and it will be re-triaged._"
+            fi
+            gh issue comment "$num" --body "$body"
+            gh issue edit "$num" --add-label "factory:rejected"
+            gh issue close "$num" --reason "not planned"
+            ;;
+
+          *)
+            echo "WARNING: unknown verdict '$verdict' for issue #$num -- skipping" >&2
+            ;;
+        esac
+
+        i=$((i + 1))
+      done
+
+      echo ""
+      echo "Triage complete: $COUNT decisions applied."
+    timeout: 180000

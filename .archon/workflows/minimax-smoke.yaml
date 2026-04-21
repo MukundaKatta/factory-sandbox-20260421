@@ -1,0 +1,25 @@
+name: minimax-smoke
+description: |
+  Reference template for MiniMax M2.7 routing via the factory provider.
+  Kept as a registry-diff-ready stub for v1.1 when the MiniMax adapter ships.
+  See plan §OQ4: MiniMax adapter deferred to v1.1.
+
+  To activate in v1.1:
+    1. Add a `minimax` entry to ~/.dark-factory/registry.yaml clis section
+    2. Set ANTHROPIC_BASE_URL + MINIMAX_ROUTING=true via registry override
+    3. Remove this comment block
+
+# MiniMax routes through the claude adapter with ANTHROPIC_BASE_URL override.
+# The `minimax` role is defined in registry.yaml with cli: claude and a
+# provider-specific model string. No workflow YAML change needed.
+provider: factory
+model: minimax
+
+nodes:
+  - id: ping
+    prompt: |
+      Answer these two questions, each on its own line, with no extra text:
+      1. What is your model name or identifier?
+      2. What API endpoint or provider are you being served through?
+    allowed_tools: []
+    maxInputTokens: 1000

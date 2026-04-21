@@ -1,0 +1,295 @@
+name: dark-factory-comprehensive-test
+description: |
+  Use when: Weekly cron fires a full end-to-end regression against `main`.
+             NOT triggered by the regular orchestrator - runs on its own schedule.
+  Triggers: Weekly cron (0 6 * * 1 UTC), or manual "run comprehensive test".
+  Does: Checks out main -> starts backend+frontend on dynamic free ports ->
+        runs agent-browser scenarios sequentially against the real UI ->
+        tears down -> synthesizes a report -> auto-files GitHub issues on
+        failures (with dedup) so triage picks them up and the factory heals itself.
+  NOT for: Per-PR validation (dark-factory-validate-pr), triage (dark-factory-triage),
+           issue implementation (dark-factory-fix-github-issue).
+
+  This workflow is NOT bound by the holdout principle — it runs against main
+  (already merged code), so there is nothing to hold out from. It can read
+  anything, run anything, and its only output is "did this feature still work
+  when exercised through the browser?".
+
+  All AI nodes use provider: factory with named roles.
+  The dispatcher resolves role -> CLI + model from ~/.dark-factory/registry.yaml.
+
+provider: factory
+model: reviewer
+
+nodes:
+  # =====================================================================
+  # PHASE 1: SETUP - checkout main, install deps, start the app
+  # =====================================================================
+
+  - id: pull-latest
+    bash: |
+      set -euo pipefail
+      # Fetch + hard-reset gives us main's exact file content without needing
+      # to flip HEAD onto the `main` branch (which Archon worktrees prevent).
+      git fetch origin main --quiet
+      git reset --hard origin/main
+      echo "Reset to origin/main at $(git rev-parse --short HEAD)"
+    timeout: 60000
+
+  - id: allocate-ports
+    bash: |
+      set -euo pipefail
+      # Backend port must match whatever the frontend proxy expects.
+      # Check CLAUDE.md for the correct backend port for this project.
+      BACKEND_PORT="${FACTORY_BACKEND_PORT:-8000}"
+      if (echo >/dev/tcp/127.0.0.1/$BACKEND_PORT) 2>/dev/null; then
+        echo "ERROR: port $BACKEND_PORT already in use - cannot start backend" >&2
+        exit 1
+      fi
+
+      find_free_port() {
+        local start=$1 end=$2
+        for port in $(seq $start $end); do
+          if ! (echo >/dev/tcp/127.0.0.1/$port) 2>/dev/null; then
+            echo $port; return 0
+          fi
+        done
+        echo "ERROR: no free port in range $start-$end" >&2; return 1
+      }
+      FRONTEND_PORT=$(find_free_port 16100 16999)
+
+      echo "$BACKEND_PORT"  > "$ARTIFACTS_DIR/.backend-port"
+      echo "$FRONTEND_PORT" > "$ARTIFACTS_DIR/.frontend-port"
+      echo "Allocated backend=$BACKEND_PORT frontend=$FRONTEND_PORT"
+    depends_on: [pull-latest]
+    timeout: 10000
+
+  - id: install-deps
+    bash: |
+      set -euo pipefail
+      export PATH="$HOME/.local/bin:$PATH"
+      # Adapt these commands per CLAUDE.md §Running the App
+      echo "=== Install deps ==="
+      # Example for Python + Bun stack:
+      # (cd app/backend && uv sync --all-extras 2>&1 | tail -10)
+      # (cd app/frontend && bun install 2>&1 | tail -10)
+      echo "WARN: install-deps bash block needs customization per CLAUDE.md" >&2
+    depends_on: [pull-latest]
+    timeout: 600000
+
+  - id: start-app
+    bash: |
+      set -euo pipefail
+      export PATH="$HOME/.local/bin:$PATH"
+
+      # Load the validation-sandbox env file (outside repo, contains secrets).
+      # Path overridable via DARK_FACTORY_VALIDATION_ENV.
+      VALIDATION_ENV="${DARK_FACTORY_VALIDATION_ENV:-/opt/dark-factory/validation.env}"
+      if [ -f "$VALIDATION_ENV" ]; then
+        echo "Loading validation env from $VALIDATION_ENV"
+        set -a
+        . "$VALIDATION_ENV"
+        set +a
+      else
+        echo "WARN: validation env file not found at $VALIDATION_ENV" >&2
+      fi
+
+      BACKEND_PORT=$(cat "$ARTIFACTS_DIR/.backend-port")
+      FRONTEND_PORT=$(cat "$ARTIFACTS_DIR/.frontend-port")
+      mkdir -p "$ARTIFACTS_DIR/app-logs"
+
+      # Adapt the start commands per CLAUDE.md §Running the App
+      echo "WARN: start-app bash block needs customization per CLAUDE.md" >&2
+      echo "APP_STARTED backend=$BACKEND_PORT frontend=$FRONTEND_PORT"
+    depends_on: [install-deps, allocate-ports]
+    idle_timeout: 180000
+
+  # =====================================================================
+  # PHASE 2: SCENARIO TESTS (sequential — agent-browser session is global)
+  # =====================================================================
+
+  - id: test-chat-ui
+    command: dark-factory-test-chat-ui
+    depends_on: [start-app]
+    model: reviewer
+    context: fresh
+    skills: [agent-browser]
+    idle_timeout: 300000
+    output_format:
+      type: object
+      properties:
+        status: { type: string, enum: ["pass", "fail"] }
+        summary: { type: string }
+        evidence: { type: array, items: { type: string } }
+        failure_reason: { type: ["string", "null"] }
+      required: [status, summary, evidence, failure_reason]
+
+  - id: test-video-ingestion
+    command: dark-factory-test-video-ingestion
+    depends_on: [test-chat-ui]
+    model: reviewer
+    context: fresh
+    skills: [agent-browser]
+    idle_timeout: 600000
+    output_format:
+      type: object
+      properties:
+        status: { type: string, enum: ["pass", "fail"] }
+        summary: { type: string }
+        evidence: { type: array, items: { type: string } }
+        failure_reason: { type: ["string", "null"] }
+      required: [status, summary, evidence, failure_reason]
+
+  - id: test-rag-response
+    command: dark-factory-test-rag-response
+    depends_on: [test-video-ingestion]
+    model: reviewer
+    context: fresh
+    skills: [agent-browser]
+    idle_timeout: 300000
+    output_format:
+      type: object
+      properties:
+        status: { type: string, enum: ["pass", "fail"] }
+        summary: { type: string }
+        evidence: { type: array, items: { type: string } }
+        failure_reason: { type: ["string", "null"] }
+      required: [status, summary, evidence, failure_reason]
+
+  - id: test-conversation-history
+    command: dark-factory-test-conversation-history
+    depends_on: [test-rag-response]
+    model: reviewer
+    context: fresh
+    skills: [agent-browser]
+    idle_timeout: 300000
+    output_format:
+      type: object
+      properties:
+        status: { type: string, enum: ["pass", "fail"] }
+        summary: { type: string }
+        evidence: { type: array, items: { type: string } }
+        failure_reason: { type: ["string", "null"] }
+      required: [status, summary, evidence, failure_reason]
+
+  # =====================================================================
+  # PHASE 3: TEARDOWN - must always run (trigger_rule: all_done)
+  # =====================================================================
+
+  - id: teardown
+    bash: |
+      set +e
+      if [ -f "$ARTIFACTS_DIR/.backend-pid" ]; then
+        BACKEND_PID=$(cat "$ARTIFACTS_DIR/.backend-pid")
+        kill "$BACKEND_PID" 2>/dev/null && echo "killed backend PID $BACKEND_PID" || echo "backend already dead"
+      fi
+      if [ -f "$ARTIFACTS_DIR/.frontend-pid" ]; then
+        FRONTEND_PID=$(cat "$ARTIFACTS_DIR/.frontend-pid")
+        kill "$FRONTEND_PID" 2>/dev/null && echo "killed frontend PID $FRONTEND_PID" || echo "frontend already dead"
+      fi
+      agent-browser close 2>/dev/null || true
+      echo "TEARDOWN_COMPLETE"
+    depends_on:
+      - test-chat-ui
+      - test-video-ingestion
+      - test-rag-response
+      - test-conversation-history
+    trigger_rule: all_done
+    timeout: 30000
+
+  # =====================================================================
+  # PHASE 4: REPORT + FILE ISSUES
+  # =====================================================================
+
+  - id: report
+    command: dark-factory-comprehensive-report
+    depends_on: [teardown]
+    model: reviewer
+    context: fresh
+    idle_timeout: 180000
+
+  - id: file-issues
+    depends_on: [report]
+    bash: |
+      set -euo pipefail
+      REPORT="$ARTIFACTS_DIR/comprehensive-test-report.md"
+      if [ ! -f "$REPORT" ]; then
+        echo "ERROR: report file missing at $REPORT" >&2
+        exit 1
+      fi
+
+      # Infra-failure guard: if scenario evidence files are missing, do not
+      # file bogus issues. The factory must never spam GitHub with fabricated
+      # product bugs when it cannot prove the test harness ran.
+      TEST_MD_COUNT=$(find "$ARTIFACTS_DIR" -maxdepth 1 -name "test-*.md" 2>/dev/null | wc -l)
+      TEST_MD_COUNT=$(echo "$TEST_MD_COUNT" | tr -d ' ')
+      if [ "$TEST_MD_COUNT" -lt 4 ]; then
+        echo "INFRA_FAILURE: found $TEST_MD_COUNT test-*.md files (expected 4)."
+        echo "Not filing any issues."
+        echo "[]" > "$ARTIFACTS_DIR/filed-issues.json"
+        exit 0
+      fi
+
+      FAILURES_JSON=$(awk '
+        /^```json/ {flag=1; next}
+        /^```/     {flag=0}
+        flag        {print}
+      ' "$REPORT")
+
+      if [ -z "$FAILURES_JSON" ]; then
+        FAILURES_JSON="[]"
+      fi
+
+      COUNT=$(echo "$FAILURES_JSON" | jq 'length')
+      echo "Report lists $COUNT failure(s)"
+
+      if [ "$COUNT" = "0" ]; then
+        echo "No failures to file. Comprehensive test: ALL GREEN."
+        echo "[]" > "$ARTIFACTS_DIR/filed-issues.json"
+        exit 0
+      fi
+
+      echo "[" > "$ARTIFACTS_DIR/filed-issues.json.tmp"
+      FIRST=1
+
+      echo "$FAILURES_JSON" | jq -c '.[]' | while read -r failure; do
+        TITLE=$(echo "$failure" | jq -r '.title')
+        BODY=$(echo "$failure" | jq -r '.body')
+        SCENARIO=$(echo "$failure" | jq -r '.scenario')
+
+        # Dedup: skip if an open issue with this title already exists.
+        EXISTING=$(gh issue list \
+          --state open \
+          --label "factory:from-comprehensive-test" \
+          --search "$TITLE in:title" \
+          --json number,title \
+          --jq '.[0].number // empty')
+
+        if [ -n "$EXISTING" ]; then
+          echo "Skipping duplicate of #$EXISTING for scenario=$SCENARIO"
+          NUMBER="$EXISTING"
+          ACTION="deduped"
+        else
+          NUMBER=$(gh issue create \
+            --title "$TITLE" \
+            --body  "$BODY" \
+            --label "bug" \
+            --label "factory:from-comprehensive-test" \
+            | awk -F/ '{print $NF}')
+          echo "Filed issue #$NUMBER for scenario=$SCENARIO"
+          ACTION="created"
+        fi
+
+        if [ $FIRST -eq 0 ]; then echo "," >> "$ARTIFACTS_DIR/filed-issues.json.tmp"; fi
+        FIRST=0
+        echo "{\"scenario\":\"$SCENARIO\",\"issue\":$NUMBER,\"action\":\"$ACTION\"}" \
+          >> "$ARTIFACTS_DIR/filed-issues.json.tmp"
+      done
+
+      echo "" >> "$ARTIFACTS_DIR/filed-issues.json.tmp"
+      echo "]" >> "$ARTIFACTS_DIR/filed-issues.json.tmp"
+      mv "$ARTIFACTS_DIR/filed-issues.json.tmp" "$ARTIFACTS_DIR/filed-issues.json"
+
+      echo "=== filed-issues.json ==="
+      cat "$ARTIFACTS_DIR/filed-issues.json"
+    timeout: 120000

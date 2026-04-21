@@ -1,0 +1,65 @@
+# Dark Factory — .gitignore template
+# Copy this to the root of your project repository.
+
+# ──────────────────────────────────────────────
+# Factory secrets (NEVER commit these)
+# ──────────────────────────────────────────────
+.dark-factory/secrets.env
+*.env
+.env.*
+!.env.example
+secrets.*
+!secrets.env.example
+
+# ──────────────────────────────────────────────
+# Factory runtime state (machine-local)
+# ──────────────────────────────────────────────
+.dark-factory/logs/
+.dark-factory/fleet.lock
+.dark-factory/*.pid
+
+# ──────────────────────────────────────────────
+# Archon runtime artifacts
+# ──────────────────────────────────────────────
+.archon/config.yaml
+.archon/runs/
+.archon/.session
+
+# ──────────────────────────────────────────────
+# OS / editor noise
+# ──────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ──────────────────────────────────────────────
+# Language-specific (add your stack below)
+# ──────────────────────────────────────────────
+
+# Node / Bun
+node_modules/
+.next/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.uv/
+*.egg-info/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+htmlcov/
+.coverage
+
+# General build output
+out/
+*.log

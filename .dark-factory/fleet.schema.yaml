@@ -1,0 +1,143 @@
+# fleet.schema.yaml — zod-ish schema for ~/.dark-factory/fleet.yaml
+#
+# This schema documents the expected shape of the fleet configuration file.
+# The daemon validates fleet.yaml against this schema on startup.
+# Run `bun run dispatcher validate-fleet` to validate manually.
+#
+# Named constants (referenced by dispatcher and daemon code):
+#   max_workflow_runtime_sec: 1800   — hard upper bound per workflow run (30 min)
+#   fleet_lock_path: ~/.dark-factory/fleet.lock
+#   log_dir: ~/.dark-factory/logs/
+
+# ─── Fleet-wide settings ────────────────────────────────────────────────────
+
+type: object
+required: [version, settings, repos]
+additionalProperties: false
+
+properties:
+
+  version:
+    type: string
+    description: Schema version. Current supported value is "1".
+    enum: ["1"]
+
+  settings:
+    type: object
+    required: [max_workflow_runtime_sec, tick_interval_sec]
+    additionalProperties: false
+    properties:
+
+      max_workflow_runtime_sec:
+        type: integer
+        description: |
+          Hard upper bound for any single workflow run across the fleet.
+          Named constant: 1800 (30 minutes). The daemon SIGTERMs any workflow
+          process that exceeds this. Not configurable below 300 or above 3600.
+        minimum: 300
+        maximum: 3600
+        default: 1800  # NAMED CONSTANT — do not change without updating daemon/daemon.ts
+
+      tick_interval_sec:
+        type: integer
+        description: How often the daemon polls for new work when idle.
+        minimum: 30
+        maximum: 3600
+        default: 240
+
+      flood_cap_per_day:
+        type: integer
+        description: |
+          Maximum issues per non-owner GitHub user per UTC calendar day.
+          Default 3. Matches FACTORY_RULES.md §1 flood protection.
+        minimum: 1
+        maximum: 100
+        default: 3
+
+      max_pr_lines:
+        type: integer
+        description: Maximum lines changed (additions + deletions) per PR.
+        minimum: 50
+        maximum: 2000
+        default: 500
+
+      max_fix_attempts:
+        type: integer
+        description: Number of autonomous fix passes before escalating to factory:needs-human.
+        minimum: 1
+        maximum: 5
+        default: 2
+
+  repos:
+    type: array
+    description: List of repositories under factory management.
+    minItems: 0
+    items:
+      type: object
+      required: [owner, name, enabled]
+      additionalProperties: false
+      properties:
+
+        owner:
+          type: string
+          description: GitHub organization or user name owning this repo.
+          minLength: 1
+
+        name:
+          type: string
+          description: Repository name (without owner prefix).
+          minLength: 1
+
+        enabled:
+          type: boolean
+          description: Whether the daemon actively polls this repo for factory work.
+          default: true
+
+        factory_owner:
+          type: string
+          description: |
+            GitHub login that is exempt from the flood cap.
+            Defaults to the repo owner if omitted.
+
+        workflows:
+          type: object
+          description: Per-repo workflow overrides. Unset fields inherit fleet defaults.
+          additionalProperties: false
+          properties:
+            triage_enabled:
+              type: boolean
+              default: true
+            fix_enabled:
+              type: boolean
+              default: true
+            validate_enabled:
+              type: boolean
+              default: true
+            comprehensive_test_cron:
+              type: string
+              description: |
+                Cron expression for the comprehensive-test workflow.
+                Empty string disables the cron. Default: weekly Monday 06:00 UTC.
+              default: "0 6 * * 1"
+
+        registry_overrides:
+          type: object
+          description: |
+            Per-repo role → model overrides. Keys are role names (triage, researcher,
+            implementer, etc.). Values are model identifiers that override the
+            fleet-wide registry.yaml defaults.
+          additionalProperties:
+            type: string
+
+# ─── Example fleet.yaml ─────────────────────────────────────────────────────
+#
+# version: "1"
+# settings:
+#   max_workflow_runtime_sec: 1800
+#   tick_interval_sec: 240
+#   flood_cap_per_day: 3
+# repos:
+#   - owner: myorg
+#     name: my-project
+#     enabled: true
+#     factory_owner: myorg-bot
