@@ -8,7 +8,7 @@ description: |
            verdicts only -- accept or reject. Ambiguous issues are rejected with an
            explanation; the human can reopen with more context if they disagree.
 
-# All AI nodes use script: dispatcher/archon-bridge.ts (native Archon node type).
+# All AI nodes use script: archon-bridge (native Archon node type).
 # archon-bridge.ts reads ARCHON_ROLE to resolve CLI + model from registry.yaml.
 # To change the model for triage: edit registry.yaml (no workflow edit needed).
 
@@ -21,7 +21,7 @@ nodes:
   # The triage classifier never sees rate-limited issues.
 
   - id: flood-cap-check
-    script: dispatcher/flood-cap-check
+    script: flood-cap-check
     runtime: bun
     timeout: 60000
 
@@ -94,7 +94,7 @@ nodes:
   # --- Layer 1: single AI classification call ---
 
   - id: classify
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: triage

@@ -39,7 +39,7 @@ description: |
   with factory-owned prompts from templates/.archon/commands/.
   See FACTORY_RULES.md §11 and registry.schema.yaml for the bypasses_omc flag.
 
-# All AI nodes use script: dispatcher/archon-bridge.ts (native Archon node type).
+# All AI nodes use script: archon-bridge (native Archon node type).
 # archon-bridge.ts reads ARCHON_ROLE to resolve CLI + model from registry.yaml.
 
 nodes:
@@ -48,7 +48,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: extract-pr-number
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: triage
@@ -256,7 +256,7 @@ nodes:
 
   # Static behavioral: reads issue + PR metadata + diff. No filesystem, no tools.
   - id: behavioral-validation-p1
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -289,7 +289,7 @@ nodes:
 
   # E2E behavioral: drives the running app.
   - id: behavioral-e2e-p1
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -337,7 +337,7 @@ nodes:
   #   M3: scratch-tempdir cwd (/tmp/holdout-<run-id>/ with only diff.patch + issue.md)
   # See FACTORY_RULES.md §9 and plan §OI4 for full rationale.
   - id: holdout-validator-p1
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: holdout-validator
@@ -364,7 +364,7 @@ nodes:
   # weakened auth/rate-limits, SQL injection, XSS, SSRF patterns, hardcoded secrets.
   # See FACTORY_RULES.md §11 and P6 for full rationale.
   - id: security-check-p1
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: security-checker
@@ -403,7 +403,7 @@ nodes:
         - reasoning
 
   - id: code-review-p1
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -416,7 +416,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: synthesize-verdict-pass-1
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -479,7 +479,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: fix-issues
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: fixer
@@ -537,7 +537,7 @@ nodes:
     timeout: 300000
 
   - id: behavioral-validation-p2
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -569,7 +569,7 @@ nodes:
         - reasoning
 
   - id: behavioral-e2e-p2
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -609,7 +609,7 @@ nodes:
 
   # GOVERNANCE ROLE — bypasses OMC per P6. See holdout-validator-p1 comment above.
   - id: holdout-validator-p2
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: holdout-validator
@@ -629,7 +629,7 @@ nodes:
 
   # GOVERNANCE ROLE — bypasses OMC per P6. See security-check-p1 comment above.
   - id: security-check-p2
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: security-checker
@@ -667,7 +667,7 @@ nodes:
         - reasoning
 
   - id: code-review-p2
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -676,7 +676,7 @@ nodes:
     context: fresh
 
   - id: synthesize-verdict-pass-2
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer

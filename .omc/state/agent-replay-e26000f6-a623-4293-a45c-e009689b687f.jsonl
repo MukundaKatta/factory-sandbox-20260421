@@ -6,3 +6,5 @@
 {"t":0,"agent":"ac4898d","agent_type":"executor","event":"agent_stop","success":true,"duration_ms":123748}
 {"t":0,"agent":"a09db7a","agent_type":"executor","event":"agent_stop","success":true,"duration_ms":234863}
 {"t":0,"agent":"ac66b23","agent_type":"executor","event":"agent_stop","success":true,"duration_ms":291939}
+{"t":0,"agent":"ae5b778","agent_type":"executor","event":"agent_start","parent_mode":"none"}
+{"t":0,"agent":"ae5b778","agent_type":"executor","event":"agent_stop","success":true,"duration_ms":65892}

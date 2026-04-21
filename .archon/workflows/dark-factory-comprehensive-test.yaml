@@ -15,7 +15,7 @@ description: |
   anything, run anything, and its only output is "did this feature still work
   when exercised through the browser?".
 
-  All AI nodes use script: dispatcher/archon-bridge.ts (native Archon node type).
+  All AI nodes use script: archon-bridge (native Archon node type).
   archon-bridge.ts reads ARCHON_ROLE to resolve CLI + model from registry.yaml.
 
 nodes:
@@ -106,7 +106,7 @@ nodes:
   # =====================================================================
 
   - id: test-chat-ui
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -125,7 +125,7 @@ nodes:
       required: [status, summary, evidence, failure_reason]
 
   - id: test-video-ingestion
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -144,7 +144,7 @@ nodes:
       required: [status, summary, evidence, failure_reason]
 
   - id: test-rag-response
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -163,7 +163,7 @@ nodes:
       required: [status, summary, evidence, failure_reason]
 
   - id: test-conversation-history
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -211,7 +211,7 @@ nodes:
   # =====================================================================
 
   - id: report
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer

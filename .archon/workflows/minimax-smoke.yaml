@@ -15,7 +15,7 @@ description: |
 
 nodes:
   - id: ping
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: minimax

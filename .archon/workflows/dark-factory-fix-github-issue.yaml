@@ -8,7 +8,7 @@ description: |
   NOT for: Triage (use dark-factory-triage), PR validation (use dark-factory-validate-pr),
            PR fix-up from failed validation (use dark-factory-fix-pr).
 
-  All AI nodes use script: dispatcher/archon-bridge.ts (native Archon node type).
+  All AI nodes use script: archon-bridge (native Archon node type).
   archon-bridge.ts reads ARCHON_ROLE to resolve CLI + model from registry.yaml.
   Non-governance roles invoke OMC primitives via dispatcher/omc-shell.ts.
 
@@ -18,7 +18,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: extract-issue-number
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: triage
@@ -37,7 +37,7 @@ nodes:
     timeout: 20000
 
   - id: classify-issue
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: triage
@@ -61,7 +61,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: web-research
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: researcher
@@ -74,7 +74,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: investigate
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: researcher
@@ -84,7 +84,7 @@ nodes:
     context: fresh
 
   - id: plan
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: planner
@@ -114,7 +114,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: implement
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: implementer
@@ -127,7 +127,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: validate
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -140,7 +140,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: create-pr
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: implementer
@@ -174,7 +174,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: review-scope
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -183,7 +183,7 @@ nodes:
     context: fresh
 
   - id: review-classify
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: triage
@@ -221,7 +221,7 @@ nodes:
 
   # Code review always runs — mandatory
   - id: code-review
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -230,7 +230,7 @@ nodes:
     context: fresh
 
   - id: error-handling
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -240,7 +240,7 @@ nodes:
     context: fresh
 
   - id: test-coverage
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -250,7 +250,7 @@ nodes:
     context: fresh
 
   - id: comment-quality
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -260,7 +260,7 @@ nodes:
     context: fresh
 
   - id: docs-impact
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -274,7 +274,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: synthesize
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: reviewer
@@ -284,7 +284,7 @@ nodes:
     context: fresh
 
   - id: self-fix
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: fixer
@@ -297,7 +297,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: simplify
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: simplifier
@@ -310,7 +310,7 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: report
-    script: dispatcher/archon-bridge.ts
+    script: archon-bridge
     runtime: bun
     env:
       ARCHON_ROLE: triage

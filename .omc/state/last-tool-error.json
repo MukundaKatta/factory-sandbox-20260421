@@ -1,7 +1,7 @@
 {
-  "tool_name": "Read",
-  "tool_input_preview": "{\"file_path\":\"/home/dhajczuk/Documents/Projects/factory-sandbox-20260421/.gitignore\"}",
-  "error": "File does not exist. Note: your current working directory is /home/dhajczuk/Documents/Projects/factory-sandbox-20260421.",
-  "timestamp": "2026-04-21T04:32:41.607Z",
+  "tool_name": "Bash",
+  "tool_input_preview": "{\"command\":\"cd /home/dhajczuk/Documents/Projects/dark-factory-template/templates/.archon/workflows/ && rtk find . -name \\\"*.yaml\\\" -type f -exec sed -i 's/script: dispatcher\\\\/archon-bridge\\\\.ts/scrip...",
+  "error": "Exit code 1\nError: rtk find does not support compound predicates or actions (e.g. -not, -exec). Use `find` directly.",
+  "timestamp": "2026-04-21T04:54:36.644Z",
   "retry_count": 2
 }
