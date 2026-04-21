@@ -1,0 +1,7 @@
+{
+  "tool_name": "Read",
+  "tool_input_preview": "{\"file_path\":\"/home/dhajczuk/Documents/Projects/factory-sandbox-20260421/.gitignore\"}",
+  "error": "File does not exist. Note: your current working directory is /home/dhajczuk/Documents/Projects/factory-sandbox-20260421.",
+  "timestamp": "2026-04-21T04:32:41.607Z",
+  "retry_count": 2
+}

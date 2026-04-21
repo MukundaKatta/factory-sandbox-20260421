@@ -15,11 +15,8 @@ description: |
   anything, run anything, and its only output is "did this feature still work
   when exercised through the browser?".
 
-  All AI nodes use provider: factory with named roles.
-  The dispatcher resolves role -> CLI + model from ~/.dark-factory/registry.yaml.
-
-provider: factory
-model: reviewer
+  All AI nodes use script: dispatcher/archon-bridge.ts (native Archon node type).
+  archon-bridge.ts reads ARCHON_ROLE to resolve CLI + model from registry.yaml.
 
 nodes:
   # =====================================================================
@@ -109,9 +106,12 @@ nodes:
   # =====================================================================
 
   - id: test-chat-ui
-    command: dark-factory-test-chat-ui
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-test-chat-ui.md
     depends_on: [start-app]
-    model: reviewer
     context: fresh
     skills: [agent-browser]
     idle_timeout: 300000
@@ -125,9 +125,12 @@ nodes:
       required: [status, summary, evidence, failure_reason]
 
   - id: test-video-ingestion
-    command: dark-factory-test-video-ingestion
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-test-video-ingestion.md
     depends_on: [test-chat-ui]
-    model: reviewer
     context: fresh
     skills: [agent-browser]
     idle_timeout: 600000
@@ -141,9 +144,12 @@ nodes:
       required: [status, summary, evidence, failure_reason]
 
   - id: test-rag-response
-    command: dark-factory-test-rag-response
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-test-rag-response.md
     depends_on: [test-video-ingestion]
-    model: reviewer
     context: fresh
     skills: [agent-browser]
     idle_timeout: 300000
@@ -157,9 +163,12 @@ nodes:
       required: [status, summary, evidence, failure_reason]
 
   - id: test-conversation-history
-    command: dark-factory-test-conversation-history
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-test-conversation-history.md
     depends_on: [test-rag-response]
-    model: reviewer
     context: fresh
     skills: [agent-browser]
     idle_timeout: 300000
@@ -202,9 +211,12 @@ nodes:
   # =====================================================================
 
   - id: report
-    command: dark-factory-comprehensive-report
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-comprehensive-report.md
     depends_on: [teardown]
-    model: reviewer
     context: fresh
     idle_timeout: 180000
 

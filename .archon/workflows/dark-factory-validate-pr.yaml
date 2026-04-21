@@ -39,9 +39,8 @@ description: |
   with factory-owned prompts from templates/.archon/commands/.
   See FACTORY_RULES.md §11 and registry.schema.yaml for the bypasses_omc flag.
 
-# Workflow-level default. Individual nodes override model: <role>.
-provider: factory
-model: reviewer
+# All AI nodes use script: dispatcher/archon-bridge.ts (native Archon node type).
+# archon-bridge.ts reads ARCHON_ROLE to resolve CLI + model from registry.yaml.
 
 nodes:
   # ═══════════════════════════════════════════════════════════════
@@ -49,8 +48,11 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: extract-pr-number
-    command: dark-factory-extract-pr-number
-    model: triage
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: triage
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-extract-pr-number.md
     allowed_tools: [Bash]
 
   - id: fetch-pr
@@ -254,9 +256,12 @@ nodes:
 
   # Static behavioral: reads issue + PR metadata + diff. No filesystem, no tools.
   - id: behavioral-validation-p1
-    command: dark-factory-behavioral-validation
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-behavioral-validation.md
     depends_on: [fetch-pr, fetch-diff, fetch-linked-issue]
-    model: reviewer
     context: fresh
     allowed_tools: []
     output_format:
@@ -284,9 +289,12 @@ nodes:
 
   # E2E behavioral: drives the running app.
   - id: behavioral-e2e-p1
-    command: dark-factory-behavioral-e2e
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-behavioral-e2e.md
     depends_on: [fetch-pr, fetch-linked-issue, start-app]
-    model: reviewer
     context: fresh
     allowed_tools: [Bash]
     skills: [agent-browser]
@@ -329,9 +337,12 @@ nodes:
   #   M3: scratch-tempdir cwd (/tmp/holdout-<run-id>/ with only diff.patch + issue.md)
   # See FACTORY_RULES.md §9 and plan §OI4 for full rationale.
   - id: holdout-validator-p1
-    command: holdout-validator
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: holdout-validator
+      ARCHON_COMMAND_FILE: .archon/commands/holdout-validator.md
     depends_on: [fetch-diff, fetch-linked-issue]
-    model: holdout-validator
     context: fresh
     allowed_tools: []
     # bypasses_omc: true is enforced by the dispatcher via registry.yaml
@@ -353,9 +364,12 @@ nodes:
   # weakened auth/rate-limits, SQL injection, XSS, SSRF patterns, hardcoded secrets.
   # See FACTORY_RULES.md §11 and P6 for full rationale.
   - id: security-check-p1
-    command: security-checker
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: security-checker
+      ARCHON_COMMAND_FILE: .archon/commands/security-checker.md
     depends_on: [fetch-diff, fetch-base-governance]
-    model: security-checker
     context: fresh
     allowed_tools: []
     # bypasses_omc: true is enforced by the dispatcher via registry.yaml
@@ -389,9 +403,12 @@ nodes:
         - reasoning
 
   - id: code-review-p1
-    command: archon-code-review-agent
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/archon-code-review-agent.md
     depends_on: [checkout-pr]
-    model: reviewer
     context: fresh
 
   # ═══════════════════════════════════════════════════════════════
@@ -399,7 +416,11 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: synthesize-verdict-pass-1
-    command: dark-factory-synthesize-verdict
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-synthesize-verdict.md
     depends_on:
       - checkout-pr
       - start-app
@@ -414,7 +435,6 @@ nodes:
       - code-review-p1
       - fetch-base-governance
     trigger_rule: all_done
-    model: reviewer
     context: fresh
     allowed_tools: []
     output_format:
@@ -459,10 +479,13 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: fix-issues
-    command: dark-factory-fix-pr-issues
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: fixer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-fix-pr-issues.md
     depends_on: [synthesize-verdict-pass-1]
     when: "$synthesize-verdict-pass-1.output.verdict == 'request_changes'"
-    model: fixer
     context: fresh
 
   # ═══════════════════════════════════════════════════════════════
@@ -514,9 +537,12 @@ nodes:
     timeout: 300000
 
   - id: behavioral-validation-p2
-    command: dark-factory-behavioral-validation-p2
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-behavioral-validation-p2.md
     depends_on: [fix-issues, fetch-diff-p2, fetch-pr, fetch-linked-issue]
-    model: reviewer
     context: fresh
     allowed_tools: []
     output_format:
@@ -543,9 +569,12 @@ nodes:
         - reasoning
 
   - id: behavioral-e2e-p2
-    command: dark-factory-behavioral-e2e
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-behavioral-e2e.md
     depends_on: [fix-issues, fetch-pr, fetch-linked-issue, start-app]
-    model: reviewer
     context: fresh
     allowed_tools: [Bash]
     skills: [agent-browser]
@@ -580,9 +609,12 @@ nodes:
 
   # GOVERNANCE ROLE — bypasses OMC per P6. See holdout-validator-p1 comment above.
   - id: holdout-validator-p2
-    command: holdout-validator
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: holdout-validator
+      ARCHON_COMMAND_FILE: .archon/commands/holdout-validator.md
     depends_on: [fix-issues, fetch-diff-p2, fetch-linked-issue]
-    model: holdout-validator
     context: fresh
     allowed_tools: []
     output_format:
@@ -597,9 +629,12 @@ nodes:
 
   # GOVERNANCE ROLE — bypasses OMC per P6. See security-check-p1 comment above.
   - id: security-check-p2
-    command: security-checker
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: security-checker
+      ARCHON_COMMAND_FILE: .archon/commands/security-checker.md
     depends_on: [fix-issues, fetch-diff-p2, fetch-base-governance]
-    model: security-checker
     context: fresh
     allowed_tools: []
     output_format:
@@ -632,13 +667,20 @@ nodes:
         - reasoning
 
   - id: code-review-p2
-    command: archon-code-review-agent
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/archon-code-review-agent.md
     depends_on: [fix-issues]
-    model: reviewer
     context: fresh
 
   - id: synthesize-verdict-pass-2
-    command: dark-factory-synthesize-verdict-p2
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-synthesize-verdict-p2.md
     when: "$synthesize-verdict-pass-1.output.verdict == 'request_changes'"
     depends_on:
       - static-checks-backend-p2
@@ -652,7 +694,6 @@ nodes:
       - code-review-p2
       - fetch-base-governance
     trigger_rule: all_done
-    model: reviewer
     context: fresh
     allowed_tools: []
     output_format:

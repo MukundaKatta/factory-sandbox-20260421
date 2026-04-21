@@ -12,14 +12,13 @@ description: |
 # MiniMax routes through the claude adapter with ANTHROPIC_BASE_URL override.
 # The `minimax` role is defined in registry.yaml with cli: claude and a
 # provider-specific model string. No workflow YAML change needed.
-provider: factory
-model: minimax
 
 nodes:
   - id: ping
-    prompt: |
-      Answer these two questions, each on its own line, with no extra text:
-      1. What is your model name or identifier?
-      2. What API endpoint or provider are you being served through?
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: minimax
+      ARCHON_COMMAND_FILE: .archon/commands/minimax-ping.md
     allowed_tools: []
     maxInputTokens: 1000

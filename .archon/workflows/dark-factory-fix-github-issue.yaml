@@ -8,13 +8,9 @@ description: |
   NOT for: Triage (use dark-factory-triage), PR validation (use dark-factory-validate-pr),
            PR fix-up from failed validation (use dark-factory-fix-pr).
 
-  All AI nodes use provider: factory with named role identifiers.
-  The dispatcher resolves role -> CLI + model from ~/.dark-factory/registry.yaml.
+  All AI nodes use script: dispatcher/archon-bridge.ts (native Archon node type).
+  archon-bridge.ts reads ARCHON_ROLE to resolve CLI + model from registry.yaml.
   Non-governance roles invoke OMC primitives via dispatcher/omc-shell.ts.
-
-# Workflow-level default: factory provider. Individual nodes override model: <role>.
-provider: factory
-model: implementer
 
 nodes:
   # ═══════════════════════════════════════════════════════════════
@@ -22,8 +18,11 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: extract-issue-number
-    command: dark-factory-extract-issue-number
-    model: triage
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: triage
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-extract-issue-number.md
 
   - id: fetch-issue
     bash: |
@@ -38,9 +37,12 @@ nodes:
     timeout: 20000
 
   - id: classify-issue
-    command: dark-factory-classify-issue
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: triage
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-classify-issue.md
     depends_on: [fetch-issue]
-    model: triage
     allowed_tools: []
     output_format:
       type: object
@@ -59,9 +61,12 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: web-research
-    command: archon-web-research
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: researcher
+      ARCHON_COMMAND_FILE: .archon/commands/archon-web-research.md
     depends_on: [classify-issue]
-    model: researcher
     context: fresh
 
   # ═══════════════════════════════════════════════════════════════
@@ -69,17 +74,23 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: investigate
-    command: archon-investigate-issue
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: researcher
+      ARCHON_COMMAND_FILE: .archon/commands/archon-investigate-issue.md
     depends_on: [classify-issue, web-research]
     when: "$classify-issue.output.issue_type == 'bug'"
-    model: researcher
     context: fresh
 
   - id: plan
-    command: archon-create-plan
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: planner
+      ARCHON_COMMAND_FILE: .archon/commands/archon-create-plan.md
     depends_on: [classify-issue, web-research]
     when: "$classify-issue.output.issue_type != 'bug'"
-    model: planner
     context: fresh
 
   # Bridge: ensure investigation.md exists for the implement step.
@@ -103,9 +114,12 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: implement
-    command: dark-factory-fix-issue
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: implementer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-fix-issue.md
     depends_on: [bridge-artifacts]
-    model: implementer
     context: fresh
 
   # ═══════════════════════════════════════════════════════════════
@@ -113,9 +127,12 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: validate
-    command: dark-factory-validate
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-validate.md
     depends_on: [implement]
-    model: reviewer
     context: fresh
 
   # ═══════════════════════════════════════════════════════════════
@@ -123,9 +140,12 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: create-pr
-    command: dark-factory-create-pr
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: implementer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-create-pr.md
     depends_on: [validate]
-    model: implementer
     context: fresh
 
   - id: capture-pr-number
@@ -154,15 +174,21 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: review-scope
-    command: dark-factory-pr-review-scope
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-pr-review-scope.md
     depends_on: [capture-pr-number]
-    model: reviewer
     context: fresh
 
   - id: review-classify
-    command: dark-factory-review-classify
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: triage
+      ARCHON_COMMAND_FILE: .archon/commands/dark-factory-review-classify.md
     depends_on: [review-scope]
-    model: triage
     allowed_tools: []
     context: fresh
     output_format:
@@ -195,37 +221,52 @@ nodes:
 
   # Code review always runs — mandatory
   - id: code-review
-    command: archon-code-review-agent
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/archon-code-review-agent.md
     depends_on: [review-classify]
-    model: reviewer
     context: fresh
 
   - id: error-handling
-    command: archon-error-handling-agent
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/archon-error-handling-agent.md
     depends_on: [review-classify]
     when: "$review-classify.output.run_error_handling == 'true'"
-    model: reviewer
     context: fresh
 
   - id: test-coverage
-    command: archon-test-coverage-agent
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/archon-test-coverage-agent.md
     depends_on: [review-classify]
     when: "$review-classify.output.run_test_coverage == 'true'"
-    model: reviewer
     context: fresh
 
   - id: comment-quality
-    command: archon-comment-quality-agent
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/archon-comment-quality-agent.md
     depends_on: [review-classify]
     when: "$review-classify.output.run_comment_quality == 'true'"
-    model: reviewer
     context: fresh
 
   - id: docs-impact
-    command: archon-docs-impact-agent
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/archon-docs-impact-agent.md
     depends_on: [review-classify]
     when: "$review-classify.output.run_docs_impact == 'true'"
-    model: reviewer
     context: fresh
 
   # ═══════════════════════════════════════════════════════════════
@@ -233,16 +274,22 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: synthesize
-    command: archon-synthesize-review
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: reviewer
+      ARCHON_COMMAND_FILE: .archon/commands/archon-synthesize-review.md
     depends_on: [code-review, error-handling, test-coverage, comment-quality, docs-impact]
     trigger_rule: one_success
-    model: reviewer
     context: fresh
 
   - id: self-fix
-    command: archon-self-fix-all
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: fixer
+      ARCHON_COMMAND_FILE: .archon/commands/archon-self-fix-all.md
     depends_on: [synthesize]
-    model: fixer
     context: fresh
 
   # ═══════════════════════════════════════════════════════════════
@@ -250,9 +297,12 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: simplify
-    command: archon-simplify-changes
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: simplifier
+      ARCHON_COMMAND_FILE: .archon/commands/archon-simplify-changes.md
     depends_on: [self-fix]
-    model: simplifier
     context: fresh
 
   # ═══════════════════════════════════════════════════════════════
@@ -260,9 +310,12 @@ nodes:
   # ═══════════════════════════════════════════════════════════════
 
   - id: report
-    command: archon-issue-completion-report
+    script: dispatcher/archon-bridge.ts
+    runtime: bun
+    env:
+      ARCHON_ROLE: triage
+      ARCHON_COMMAND_FILE: .archon/commands/archon-issue-completion-report.md
     depends_on: [simplify]
-    model: triage
     context: fresh
 
   # ═══════════════════════════════════════════════════════════════
